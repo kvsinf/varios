@@ -1,0 +1,1 @@
+INSERT INTO dbo.configuracion (elem,valor,descripcion,valores_posible,grupo) VALUES ('popup_gd_transporte','SI','datos transporte GD','SI|NO','caperp')
