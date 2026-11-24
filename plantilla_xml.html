@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="es">
+    <head>
+        <meta charset="UTF-8">
+        <title>Plantilla XML DTE</title>
+
+        <script>
+            // Configuración del emisor: completar los datos de la empresa.
+            const rut_emisor    = "";
+            const razon_social  = "";
+            const giro_emisor   = "";
+            const acteco        = "";
+            const dir_origen    = "";
+            const cmna_origen   = "";
+            const ciudad_origen = "";
+
+            // Tasa de IVA en porcentaje.
+            const tasa_iva = 19;
+        </script>
+    </head>
+    <body>
+        <h1>Generador de estructura XML DTE</h1>
+        <p>Plantilla local de trabajo. No firma, envía ni valida contra el esquema del SII.</p>
+        <form id="formulario">
+            <fieldset>
+                <legend>Identificación del documento</legend>
+                <label>Tipo de documento <select id="tipo">
+                    <option value="33">33 - Factura electrónica</option>
+                    <option value="56">56 - Nota de débito electrónica</option>
+                    <option value="61">61 - Nota de crédito electrónica</option>
+                </select></label>
+                <p>
+                    <label>Folio <input id="Folio" type="text" inputmode="numeric" pattern="[1-9][0-9]{0,9}" maxlength="10" autocomplete="off"></label>
+                    <label>Fecha de emisión <input id="FchEmis" type="date"></label>
+                    <label>Fecha de vencimiento <input id="FchVenc" type="date"></label>
+                </p>
+            </fieldset>
+            <fieldset>
+                <legend>Emisor</legend>
+                <details>
+                    <summary>Mostrar / ocultar datos del emisor</summary>
+                    <div id="emisor"></div>
+                </details>
+            </fieldset>
+            <fieldset>
+                <legend>Receptor</legend>
+                <div id="receptor"></div>
+            </fieldset>
+            <fieldset>
+                <legend>Detalle</legend>
+                <table border="1" cellpadding="4">
+                    <thead>
+                        <tr>
+                            <th>N°</th>
+                            <th>Exento</th>
+                            <th>Nombre del ítem</th>
+                            <th>Descripción</th>
+                            <th>Cantidad</th>
+                            <th>Unidad</th>
+                            <th>Precio unitario</th>
+                            <th>Monto ítem</th>
+                            <th>Acción</th>
+                        </tr>
+                    </thead>
+                    <tbody id="detalles"></tbody>
+                </table>
+                <button type="button" id="agregarDetalle">Agregar detalle</button>
+            </fieldset>
+            <fieldset>
+                <legend>Referencias</legend>
+                <details>
+                    <summary>Mostrar / ocultar referencias</summary>
+                    <p id="aviso"></p>
+                    <table border="1" cellpadding="4">
+                        <thead>
+                            <tr>
+                                <th>N°</th>
+                                <th>Tipo documento</th>
+                                <th>Folio referencia</th>
+                                <th>Fecha referencia</th>
+                                <th>Código referencia</th>
+                                <th>Razón referencia</th>
+                                <th>Acción</th>
+                            </tr>
+                        </thead>
+                        <tbody id="referencias"></tbody>
+                    </table>
+                    <button type="button" id="agregarReferencia">Agregar referencia</button>
+                </details>
+            </fieldset>
+            <fieldset>
+                <legend>Totales (cálculo automático)</legend>
+                <div id="totales"></div>
+            </fieldset>
+            <p><button type="submit">Generar XML</button> <button type="button" id="descargar">Descargar XML</button></p>
+        </form>
+        <h2>Vista previa XML</h2>
+        <textarea id="salida" rows="30" cols="100" readonly></textarea>
+        <script>
+            'use strict';
+            const $ = id => document.getElementById(id);
+            const camposEmisor = [
+                ['RUTEmisor','RUT emisor'],
+                ['RznSoc','Razón social'],
+                ['GiroEmis','Giro'],
+                ['Acteco','Actividad económica'],
+                ['DirOrigen','Dirección'],
+                ['CmnaOrigen','Comuna'],
+                ['CiudadOrigen','Ciudad']
+            ];
+            const camposReceptor = [
+                ['RUTRecep','RUT receptor'],
+                ['RznSocRecep','Razón social'],
+                ['GiroRecep','Giro'],
+                ['DirRecep','Dirección'],
+                ['CmnaRecep','Comuna'],
+                ['CiudadRecep','Ciudad']
+            ];
+            const camposTotales = [
+                ['MntNeto','Monto neto'],
+                ['MntExe','Monto exento'],
+                ['TasaIVA','Tasa IVA'],
+                ['IVA','IVA'],
+                ['MntTotal','Monto total']
+            ];
+            const camposDetalle = [
+                ['IndExe','Exento'],
+                ['NmbItem','Nombre del ítem'],
+                ['DscItem','Descripción'],
+                ['QtyItem','Cantidad'],
+                ['UnmdItem','Unidad'],
+                ['PrcItem','Precio unitario'],
+                ['MontoItem','Monto ítem']
+            ];
+            const camposReferencia = [
+                ['TpoDocRef','Tipo documento de referencia'],
+                ['FolioRef','Folio de referencia'],
+                ['FchRef','Fecha de referencia','date'],
+                ['CodRef','Código de referencia (1, 2 o 3)'],
+                ['RazonRef','Razón de referencia']
+            ];
+
+            function campos(contenedor, definiciones) {
+                for (const [nombre, titulo, tipo] of definiciones) {
+                    const p = document.createElement('p');
+                    const label = document.createElement('label');
+                    label.textContent = titulo + ' ';
+                    const input = document.createElement('input');
+                    input.name = nombre;
+                    input.type = tipo || 'text';
+                    label.append(input);
+                    p.append(label);
+                    contenedor.append(p);
+                }
+            }
+
+            // Solo numeros decimales positivos, sin ceros iniciales.
+            function normalizarDecimal(valor) {
+                const limpio = valor.replace(/,/g, '.').replace(/[^0-9.]/g, '');
+                const partes = limpio.split('.');
+                let entero = partes[0].replace(/^0+(?=\d)/, '');
+                if (partes.length > 1) {
+                    return (entero || '0') + '.' + partes.slice(1).join('');
+                }
+                return entero;
+            }
+
+            function agregarDetalle() {
+                const fila = document.createElement('tr');
+                fila.append(document.createElement('td'));
+                const tamanos = [3, 22, 22, 8, 6, 12, 12];
+
+                camposDetalle.forEach(([nombre, titulo], i) => {
+                    const celda = document.createElement('td');
+                    const input = document.createElement('input');
+                    input.type = 'text';
+                    input.name = nombre;
+                    input.size = tamanos[i];
+                    if (nombre === 'IndExe') {
+                        input.type = 'checkbox';
+                        input.value = '1';
+                        input.checked = false;
+                        input.addEventListener('change', generar);
+                    }
+                    if (nombre === 'MontoItem') input.readOnly = true;
+                    if (nombre === 'QtyItem' || nombre === 'PrcItem') {
+                        input.inputMode = 'decimal';
+                        input.addEventListener('input', function () {
+                            this.value = normalizarDecimal(this.value);
+                        });
+                        input.addEventListener('blur', function () {
+                            this.value = this.value.replace(/\.$/, '');
+                            generar();
+                        });
+                    }
+                    input.setAttribute('aria-label', titulo);
+                    celda.append(input);
+                    fila.append(celda);
+                });
+
+                const accion = document.createElement('td');
+                const boton = document.createElement('button');
+                boton.type = 'button';
+                boton.textContent = 'Eliminar';
+                boton.onclick = () => {
+                    fila.remove();
+                    numerarDetalles();
+                    generar();
+                };
+                accion.append(boton);
+                fila.append(accion);
+                $('detalles').append(fila);
+                numerarDetalles();
+                generar();
+            }
+
+            function calcularMonto(cantidad, precio) {
+                const a = cantidad.trim().replace(',', '.');
+                const b = precio.trim().replace(',', '.');
+                const decimal = /^\d+(?:\.\d+)?$/;
+                if (!decimal.test(a) || !decimal.test(b)) return '';
+
+                // Multiplicacion decimal exacta y redondeo al peso.
+                const [ae, ad = ''] = a.split('.');
+                const [be, bd = ''] = b.split('.');
+                const producto = BigInt(ae + ad) * BigInt(be + bd);
+                const escala = 10n ** BigInt(ad.length + bd.length);
+                return ((producto * 2n + escala) / (escala * 2n)).toString();
+            }
+
+            function calcularMontosDetalle() {
+                for (const fila of $('detalles').children) {
+                    const cantidad = fila.querySelector('[name="QtyItem"]').value;
+                    const precio = fila.querySelector('[name="PrcItem"]').value;
+                    fila.querySelector('[name="MontoItem"]').value =
+                        calcularMonto(cantidad, precio);
+                }
+            }
+
+            function calcularTotales() {
+                let neto = 0n;
+                let exento = 0n;
+
+                for (const fila of $('detalles').children) {
+                    const monto = valor(fila, 'MontoItem');
+                    if (monto === '') continue;
+
+                    if (valor(fila, 'IndExe') === '1') {
+                        exento += BigInt(monto);
+                    } else {
+                        neto += BigInt(monto);
+                    }
+                }
+
+                // IVA redondeado al peso, usando aritmética entera exacta.
+                const iva = (neto * BigInt(tasa_iva) + 50n) / 100n;
+                const totales = {
+                    MntNeto: neto,
+                    MntExe: exento,
+                    TasaIVA: tasa_iva,
+                    IVA: iva,
+                    MntTotal: neto + exento + iva
+                };
+
+                for (const [nombre, monto] of Object.entries(totales)) {
+                    $('totales').querySelector(`[name="${nombre}"]`).value = String(monto);
+                }
+            }
+
+            function numerarDetalles() {
+                [...$('detalles').children].forEach((fila, i) => {
+                    fila.cells[0].textContent = String(i + 1);
+                });
+            }
+
+            function numerarReferencias() {
+                [...$('referencias').children].forEach((fila, i) => {
+                    fila.cells[0].textContent = String(i + 1);
+                });
+            }
+
+            function agregarReferencia() {
+                const fila = document.createElement('tr');
+                fila.append(document.createElement('td'));
+                const tamanos = [10, 14, 12, 8, 35];
+
+                camposReferencia.forEach(([nombre, titulo, tipo], i) => {
+                    const celda = document.createElement('td');
+                    const input = document.createElement('input');
+                    input.type = tipo || 'text';
+                    input.name = nombre;
+                    input.size = tamanos[i];
+                    input.setAttribute('aria-label', titulo);
+                    celda.append(input);
+                    fila.append(celda);
+                });
+
+                const accion = document.createElement('td');
+                const boton = document.createElement('button');
+                boton.type = 'button';
+                boton.textContent = 'Eliminar';
+                boton.onclick = () => {
+                    fila.remove();
+                    numerarReferencias();
+                    generar();
+                };
+                accion.append(boton);
+                fila.append(accion);
+                $('referencias').append(fila);
+                numerarReferencias();
+                generar();
+            }
+
+            function valor(contenedor, nombre) {
+                const input = contenedor.querySelector(`[name="${nombre}"]`);
+                if (input.type === 'checkbox') {
+                    return input.checked ? input.value : '';
+                }
+                return input.value.trim();
+            }
+
+            function generar() {
+                calcularMontosDetalle();
+                calcularTotales();
+                const doc = document.implementation.createDocument(null, 'Documento');
+                function nodo(padre, nombre, valor) {
+                    const n = doc.createElement(nombre);
+                    if (valor !== undefined) n.textContent = valor;
+                    padre.appendChild(n);
+                    return n;
+                }
+                function grupo(padre, nombre, contenedor, definiciones) {
+                    const n = nodo(padre,nombre);
+                    for (const [campo] of definiciones) {
+                        const v = valor(contenedor,campo);
+                        if(v !== '') nodo(n,campo,v);
+                    }
+                    return n;
+                }
+                const raiz = doc.documentElement;
+                const encabezado = nodo(raiz,'Encabezado');
+                const id = nodo(encabezado,'IdDoc');
+                nodo(id,'TipoDTE',$('tipo').value);
+                for (const nombre of ['Folio','FchEmis','FchVenc']) if ($(nombre).value) nodo(id,nombre,$(nombre).value);
+                grupo(encabezado,'Emisor',$('emisor'),camposEmisor);
+                grupo(encabezado,'Receptor',$('receptor'),camposReceptor);
+                grupo(encabezado,'Totales',$('totales'),camposTotales);
+                [...$('detalles').children].forEach((bloque,i) => {
+                    const n = nodo(raiz,'Detalle');
+                    nodo(n,'NroLinDet',String(i+1));
+                    for (const [campo] of camposDetalle) {
+                        const v=valor(bloque,campo);
+                        if(v!=='') nodo(n,campo,v);
+                    }
+                });
+                [...$('referencias').children].forEach((bloque,i) => {
+                    const n = nodo(raiz,'Referencia');
+                    nodo(n,'NroLinRef',String(i+1));
+                    for (const [campo] of camposReferencia) {
+                        const v=valor(bloque,campo);
+                        if(v!=='') nodo(n,campo,v);
+                    }
+                });
+                const serializador = new XMLSerializer();
+                function formato(n, nivel) {
+                    const espacio = '    '.repeat(nivel);
+                    if (!n.children.length) return espacio + serializador.serializeToString(n);
+                    return espacio+'<'+n.tagName+'>\n'+[...n.children].map(h=>formato(h,nivel+1)).join('\n')+'\n'+espacio+'</'+n.tagName+'>';
+                }
+                $('salida').value = '<?xml version="1.0" encoding="UTF-8"?>\n'+formato(raiz,0)+'\n';
+                $('aviso').textContent = $('tipo').value === '33' ? 'Referencias opcionales según la operación.' : 'Ingresa la referencia al documento que se modifica. Código 1: anula; 2: corrige texto; 3: corrige montos, según corresponda.';
+            }
+            campos($('emisor'),camposEmisor);
+
+            // Cargar los valores iniciales del emisor desde la cabecera.
+            const datosEmisor = {
+                RUTEmisor: rut_emisor,
+                RznSoc: razon_social,
+                GiroEmis: giro_emisor,
+                Acteco: acteco,
+                DirOrigen: dir_origen,
+                CmnaOrigen: cmna_origen,
+                CiudadOrigen: ciudad_origen
+            };
+
+            for (const [nombre, dato] of Object.entries(datosEmisor)) {
+                $('emisor').querySelector(`[name="${nombre}"]`).value = dato;
+            }
+
+            campos($('receptor'),camposReceptor);
+            campos($('totales'),camposTotales);
+            for (const input of $('totales').querySelectorAll('input')) {
+                input.readOnly = true;
+            }
+            const hoy = new Date();
+            $('FchEmis').value = `${hoy.getFullYear()}-${String(hoy.getMonth()+1).padStart(2,'0')}-${String(hoy.getDate()).padStart(2,'0')}`;
+            $('agregarDetalle').onclick = agregarDetalle;
+            $('agregarReferencia').onclick = agregarReferencia;
+            // Permitir solo dígitos y eliminar ceros iniciales, incluso al pegar.
+            $('Folio').addEventListener('input', function () {
+                this.value = this.value.replace(/[^0-9]/g, '').replace(/^0+/, '')
+                    .slice(0, 10);
+            });
+
+            $('formulario').addEventListener('input',generar);
+            $('tipo').addEventListener('change',()=>{
+                if($('tipo').value!=='33' && !$('referencias').children.length) agregarReferencia();
+                generar();
+            });
+            $('formulario').onsubmit = e => {
+                e.preventDefault();
+                generar();
+            };
+            $('descargar').onclick = () => {
+                generar();
+                const url = URL.createObjectURL(new Blob([$('salida').value],{type:'application/xml;charset=utf-8'}));
+                const a = document.createElement('a');
+                a.href=url;
+                a.download=`DTE_${$('tipo').value}_${$('Folio').value || 'plantilla'}.xml`;
+                document.body.append(a);
+                a.click();
+                a.remove();
+                setTimeout(()=>URL.revokeObjectURL(url),1000);
+            };
+            agregarDetalle();
+        </script>
+    </body>
+</html>
